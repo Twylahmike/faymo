@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { FileText, Download, PenLine, Send, CheckCircle2 } from "lucide-react";
+import { FileText, Download, PenLine, Send, CheckCircle2, Upload } from "lucide-react";
 import DocumentFields from "./DocumentFields";
 import { getDocType } from "@/lib/documentTypes";
 import { format } from "date-fns";
@@ -50,6 +50,7 @@ const PortalDocuments = ({
   const [draft, setDraft] = useState<Record<string, any>>({});
   const [signature, setSignature] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const fetchDocs = useCallback(async () => {
     const { data } = await supabase
