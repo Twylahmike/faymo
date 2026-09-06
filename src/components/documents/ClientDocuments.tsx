@@ -334,6 +334,11 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
                 Upload a file
               </button>
             </div>
+            <p className="text-xs text-muted-foreground">
+              {newMode === "upload"
+                ? "The file is sent straight to the client portal where they can view and download it."
+                : "Saved as a draft first so you can write the contents. Switch its status to “sent” to show it in the portal."}
+            </p>
             <div className="space-y-2">
               <Label>Document type</Label>
               <Select value={newType} onValueChange={(v) => { setNewType(v); setNewTemplate("none"); }}>
