@@ -63,7 +63,6 @@ const guessType = (name: string): string | null => {
 };
 
 const ext = (name: string) => name.split(".").pop()?.toLowerCase() || "";
-const safe = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
 const validate = (name: string, size: number): string | null => {
   if (!name || name.startsWith(".") || name.includes("__MACOSX")) return "Hidden or system file";
