@@ -75,11 +75,13 @@ const validate = (name: string, size: number): string | null => {
 
 const BulkDocumentUpload = ({
   clientId,
+  clientName,
   open,
   onOpenChange,
   onDone,
 }: {
   clientId: string;
+  clientName?: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onDone: () => void;
