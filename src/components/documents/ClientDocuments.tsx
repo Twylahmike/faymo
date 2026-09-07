@@ -109,29 +109,48 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         setCreating(false);
         return toast.error(`${newFile.name} is larger than 20MB`);
       }
-      const path = `clients/${clientId}/documents/${Date.now()}-${newFile.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      const { error: upErr } = await supabase.storage.from("media").upload(path, newFile);
-      if (upErr) {
+      const { path, error: upErr } = await uploadDocumentFile(clientId, newFile);
+      if (upErr || !path) {
         setCreating(false);
-        return toast.error(`Upload failed — ${upErr.message}`);
+        await logDocumentEvent({
+          action: "document_upload_failed", clientId, clientName, title: newFile.name,
+          details: { reason: upErr, stage: "storage" },
+        });
+        return toast.error(`Upload failed — ${upErr}`);
       }
-      fileUrl = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
+      fileUrl = path;
       fileName = newFile.name;
     }
 
+    const title = newTitle.trim() || fileName || def.label;
+    const status = newMode === "upload" ? "sent" : "draft";
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
       doc_type: newType as any,
-      title: newTitle.trim() || fileName || def.label,
+      title,
       content: (tpl?.content as any) || defaultContent(def),
-      status: newMode === "upload" ? "sent" : "draft",
+      status,
       client_fillable: newMode === "upload" ? false : !!def.clientFillable,
       file_url: fileUrl,
       file_name: fileName,
       created_by: user?.id ?? null,
     } as any);
     setCreating(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title,
+        details: { reason: error.message, stage: "save" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({
+      action: newMode === "upload" ? "document_uploaded" : "document_created" as any,
+      clientId, clientName, title, details: { doc_type: newType, status },
+    });
+    if (status === "sent") {
+      await logDocumentEvent({ action: "document_sent", clientId, clientName, title });
+      await notifyClientDocument({ clientId, title });
+    }
     toast.success(newMode === "upload" ? "File sent to the client portal" : "Document created");
     setCreateOpen(false);
     setNewTitle("");
@@ -140,6 +159,7 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
     setNewMode("write");
     fetchDocs();
   };
+
 
   const openEdit = (doc: ClientDocument) => {
     setEditing(doc);
@@ -167,15 +187,32 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
   const handleStatus = async (doc: ClientDocument, status: string) => {
     const { error } = await supabase.from("documents").update({ status: status as any }).eq("id", doc.id);
     if (error) return toast.error(error.message);
+    if (status !== doc.status && (status === "sent" || status === "awaiting_signature")) {
+      await logDocumentEvent({
+        action: "document_sent", clientId, clientName, title: doc.title,
+        details: { from: doc.status, to: status },
+      });
+      await notifyClientDocument({
+        clientId,
+        title: doc.title,
+        message: status === "awaiting_signature"
+          ? `“${doc.title}” is ready for your signature in your portal.`
+          : `“${doc.title}” is now available in your portal.`,
+      });
+      toast.success("Client notified");
+    }
     fetchDocs();
   };
 
   const handleDelete = async (id: string) => {
+    const doc = docs.find((d) => d.id === id);
     const { error } = await supabase.from("documents").delete().eq("id", id);
     if (error) return toast.error(error.message);
+    await logDocumentEvent({ action: "document_deleted", clientId, clientName, title: doc?.title || "Document" });
     toast.success("Document deleted");
     fetchDocs();
   };
+
 
   const saveAsTemplate = async () => {
     if (!editing) return;
