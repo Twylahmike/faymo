@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { FileText, Download, PenLine, Send, CheckCircle2, Upload } from "lucide-react";
 import DocumentFields from "./DocumentFields";
 import { getDocType } from "@/lib/documentTypes";
+import { uploadDocumentFile, openDocumentFile } from "@/lib/documentFiles";
+import { logDocumentEvent } from "@/lib/documentEvents";
 import { format } from "date-fns";
 
 interface PortalDoc {
@@ -115,13 +117,15 @@ const PortalDocuments = ({
   const handleUpload = async (file: File) => {
     if (file.size > 20 * 1024 * 1024) return toast.error(`${file.name} is larger than 20MB`);
     setUploading(true);
-    const path = `clients/${clientId}/uploads/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error: upErr } = await supabase.storage.from("media").upload(path, file);
-    if (upErr) {
+    const { path, error: upErr } = await uploadDocumentFile(clientId, file, "uploads");
+    if (upErr || !path) {
       setUploading(false);
-      return toast.error(`Upload failed — ${upErr.message}`);
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: upErr, stage: "storage", by: "client" },
+      });
+      return toast.error(`Upload failed — ${upErr}`);
     }
-    const url = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
@@ -129,15 +133,23 @@ const PortalDocuments = ({
       title: file.name,
       content: { description: `Uploaded by ${clientName}` } as any,
       status: "sent",
-      file_url: url,
+      file_url: path,
       file_name: file.name,
       created_by: user?.id ?? null,
     } as any);
     setUploading(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: error.message, stage: "save", by: "client" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({ action: "document_uploaded", clientId, clientName, title: file.name, details: { by: "client" } });
     toast.success("Document uploaded");
     fetchDocs();
   };
+
 
   const uploadButton = (
     <Button variant="outline" asChild disabled={uploading}>
@@ -177,8 +189,15 @@ const PortalDocuments = ({
               {signed && <p className="text-xs text-emerald-500 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Signed</p>}
               {doc.submitted_at && <p className="text-xs text-emerald-500 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Submitted</p>}
               {doc.file_url ? (
-                <Button variant="outline" size="sm" asChild>
-                  <a href={doc.file_url} target="_blank" rel="noreferrer"><Download className="h-3 w-3 mr-1" /> Download</a>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    const ok = await openDocumentFile(doc.file_url!);
+                    if (!ok) toast.error("Could not open this file — please contact your agency");
+                  }}
+                >
+                  <Download className="h-3 w-3 mr-1" /> Download
                 </Button>
               ) : (
                 <Button variant="outline" size="sm" onClick={() => openDoc(doc)}>

@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FileArchive, Upload, CheckCircle2, AlertCircle, Loader2, X, RotateCcw } from "lucide-react";
 import { DOC_TYPES, defaultContent, getDocType } from "@/lib/documentTypes";
+import { uploadDocumentFile } from "@/lib/documentFiles";
+import { logDocumentEvent, notifyClientDocument } from "@/lib/documentEvents";
 
 const MAX_MB = 20;
 const ALLOWED = ["pdf", "doc", "docx", "txt", "rtf", "csv", "xls", "xlsx", "ppt", "pptx", "png", "jpg", "jpeg", "webp", "gif", "heic"];
@@ -61,7 +63,6 @@ const guessType = (name: string): string | null => {
 };
 
 const ext = (name: string) => name.split(".").pop()?.toLowerCase() || "";
-const safe = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_");
 
 const validate = (name: string, size: number): string | null => {
   if (!name || name.startsWith(".") || name.includes("__MACOSX")) return "Hidden or system file";
@@ -73,11 +74,13 @@ const validate = (name: string, size: number): string | null => {
 
 const BulkDocumentUpload = ({
   clientId,
+  clientName,
   open,
   onOpenChange,
   onDone,
 }: {
   clientId: string;
+  clientName?: string;
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onDone: () => void;
@@ -176,16 +179,18 @@ const BulkDocumentUpload = ({
     return Array.from(map.entries());
   }, [candidates]);
 
-  const uploadOne = async (c: Candidate, userId: string | null) => {
+  const uploadOne = async (c: Candidate, userId: string | null, isRetry: boolean) => {
     patch(c.id, { state: "uploading", progress: 15, error: undefined });
-    const path = `clients/${clientId}/documents/${Date.now()}-${safe(c.name)}`;
-    const { error: upErr } = await supabase.storage.from("media").upload(path, c.file);
-    if (upErr) {
-      patch(c.id, { state: "failed", progress: 0, error: `Upload failed — ${upErr.message}` });
+    const { path, error: upErr } = await uploadDocumentFile(clientId, c.file);
+    if (upErr || !path) {
+      patch(c.id, { state: "failed", progress: 0, error: `Upload failed — ${upErr}` });
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: c.name,
+        details: { reason: upErr, stage: "storage", retry: isRetry },
+      });
       return false;
     }
     patch(c.id, { progress: 70 });
-    const { data: pub } = supabase.storage.from("media").getPublicUrl(path);
     const def = getDocType(c.docType);
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
@@ -193,33 +198,50 @@ const BulkDocumentUpload = ({
       title: c.name,
       content: (def ? defaultContent(def) : {}) as any,
       status: "sent",
-      file_url: pub.publicUrl,
+      file_url: path,
       file_name: c.name,
       client_fillable: !!def?.clientFillable,
       created_by: userId,
     } as any);
     if (error) {
       patch(c.id, { state: "failed", progress: 0, error: `Could not save — ${error.message}` });
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: c.name,
+        details: { reason: error.message, stage: "save", retry: isRetry },
+      });
       return false;
     }
     patch(c.id, { state: "done", progress: 100 });
+    await logDocumentEvent({
+      action: isRetry ? "document_upload_retried" : "document_uploaded",
+      clientId, clientName, title: c.name,
+      details: { doc_type: c.docType, source: c.source, bulk: true },
+    });
     return true;
   };
 
-  const runUpload = async (list: Candidate[]) => {
+  const runUpload = async (list: Candidate[], isRetry = false) => {
     if (!list.length) return;
     setSaving(true);
     const { data: { user } } = await supabase.auth.getUser();
     let ok = 0;
     for (const c of list) {
-      const success = await uploadOne(c, user?.id ?? null);
+      const success = await uploadOne(c, user?.id ?? null, isRetry);
       if (success) ok++;
     }
     setSaving(false);
     setFinished(true);
-    if (ok) toast.success(`${ok} document${ok === 1 ? "" : "s"} added`);
+    if (ok) {
+      toast.success(`${ok} document${ok === 1 ? "" : "s"} added`);
+      await notifyClientDocument({
+        clientId,
+        title: `${ok} new document${ok === 1 ? "" : "s"}`,
+        message: `${ok} new document${ok === 1 ? " is" : "s are"} available in your portal.`,
+      });
+    }
     onDone();
   };
+
 
   const pending = candidates.filter((c) => c.state === "ready");
   const failed = candidates.filter((c) => c.state === "failed");
@@ -331,7 +353,7 @@ const BulkDocumentUpload = ({
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => { reset(); onOpenChange(false); }}>Close</Button>
           {failed.length > 0 && (
-            <Button variant="outline" disabled={saving} onClick={() => runUpload(failed)}>
+            <Button variant="outline" disabled={saving} onClick={() => runUpload(failed, true)}>
               <RotateCcw className="h-4 w-4 mr-1" /> Retry failed ({failed.length})
             </Button>
           )}

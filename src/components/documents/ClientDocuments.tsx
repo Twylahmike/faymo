@@ -12,10 +12,12 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { FileText, Plus, Trash2, Upload, Download, PenLine, Save, BookmarkPlus, FileArchive } from "lucide-react";
+import { FileText, Plus, Trash2, Upload, Download, PenLine, Save, BookmarkPlus, FileArchive, Search } from "lucide-react";
 import BulkDocumentUpload from "./BulkDocumentUpload";
 import DocumentFields from "./DocumentFields";
 import { DOC_TYPES, DOC_STATUSES, getDocType, defaultContent } from "@/lib/documentTypes";
+import { uploadDocumentFile, openDocumentFile } from "@/lib/documentFiles";
+import { logDocumentEvent, notifyClientDocument } from "@/lib/documentEvents";
 import { format } from "date-fns";
 
 interface ClientDocument {
@@ -68,6 +70,11 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
   const [newMode, setNewMode] = useState<"write" | "upload">("write");
   const [newFile, setNewFile] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const fetchDocs = useCallback(async () => {
     const { data } = await supabase
@@ -109,29 +116,48 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         setCreating(false);
         return toast.error(`${newFile.name} is larger than 20MB`);
       }
-      const path = `clients/${clientId}/documents/${Date.now()}-${newFile.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      const { error: upErr } = await supabase.storage.from("media").upload(path, newFile);
-      if (upErr) {
+      const { path, error: upErr } = await uploadDocumentFile(clientId, newFile);
+      if (upErr || !path) {
         setCreating(false);
-        return toast.error(`Upload failed — ${upErr.message}`);
+        await logDocumentEvent({
+          action: "document_upload_failed", clientId, clientName, title: newFile.name,
+          details: { reason: upErr, stage: "storage" },
+        });
+        return toast.error(`Upload failed — ${upErr}`);
       }
-      fileUrl = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
+      fileUrl = path;
       fileName = newFile.name;
     }
 
+    const title = newTitle.trim() || fileName || def.label;
+    const status = newMode === "upload" ? "sent" : "draft";
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
       doc_type: newType as any,
-      title: newTitle.trim() || fileName || def.label,
+      title,
       content: (tpl?.content as any) || defaultContent(def),
-      status: newMode === "upload" ? "sent" : "draft",
+      status,
       client_fillable: newMode === "upload" ? false : !!def.clientFillable,
       file_url: fileUrl,
       file_name: fileName,
       created_by: user?.id ?? null,
     } as any);
     setCreating(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title,
+        details: { reason: error.message, stage: "save" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({
+      action: newMode === "upload" ? "document_uploaded" : "document_created" as any,
+      clientId, clientName, title, details: { doc_type: newType, status },
+    });
+    if (status === "sent") {
+      await logDocumentEvent({ action: "document_sent", clientId, clientName, title });
+      await notifyClientDocument({ clientId, title });
+    }
     toast.success(newMode === "upload" ? "File sent to the client portal" : "Document created");
     setCreateOpen(false);
     setNewTitle("");
@@ -140,6 +166,7 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
     setNewMode("write");
     fetchDocs();
   };
+
 
   const openEdit = (doc: ClientDocument) => {
     setEditing(doc);
@@ -167,15 +194,32 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
   const handleStatus = async (doc: ClientDocument, status: string) => {
     const { error } = await supabase.from("documents").update({ status: status as any }).eq("id", doc.id);
     if (error) return toast.error(error.message);
+    if (status !== doc.status && (status === "sent" || status === "awaiting_signature")) {
+      await logDocumentEvent({
+        action: "document_sent", clientId, clientName, title: doc.title,
+        details: { from: doc.status, to: status },
+      });
+      await notifyClientDocument({
+        clientId,
+        title: doc.title,
+        message: status === "awaiting_signature"
+          ? `“${doc.title}” is ready for your signature in your portal.`
+          : `“${doc.title}” is now available in your portal.`,
+      });
+      toast.success("Client notified");
+    }
     fetchDocs();
   };
 
   const handleDelete = async (id: string) => {
+    const doc = docs.find((d) => d.id === id);
     const { error } = await supabase.from("documents").delete().eq("id", id);
     if (error) return toast.error(error.message);
+    await logDocumentEvent({ action: "document_deleted", clientId, clientName, title: doc?.title || "Document" });
     toast.success("Document deleted");
     fetchDocs();
   };
+
 
   const saveAsTemplate = async () => {
     if (!editing) return;
@@ -193,13 +237,15 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
 
   const handleUpload = async (file: File) => {
     setUploading(true);
-    const path = `clients/${clientId}/documents/${Date.now()}-${file.name}`;
-    const { error: upErr } = await supabase.storage.from("media").upload(path, file);
-    if (upErr) {
+    const { path, error: upErr } = await uploadDocumentFile(clientId, file);
+    if (upErr || !path) {
       setUploading(false);
-      return toast.error(upErr.message);
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: upErr, stage: "storage" },
+      });
+      return toast.error(`Upload failed — ${upErr}`);
     }
-    const { data: pub } = supabase.storage.from("media").getPublicUrl(path);
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
@@ -207,17 +253,45 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
       title: file.name,
       content: { description: "" } as any,
       status: "sent",
-      file_url: pub.publicUrl,
+      file_url: path,
       file_name: file.name,
       created_by: user?.id ?? null,
     } as any);
     setUploading(false);
-    if (error) return toast.error(error.message);
-    toast.success("File uploaded to client portal");
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: error.message, stage: "save" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({ action: "document_uploaded", clientId, clientName, title: file.name });
+    await logDocumentEvent({ action: "document_sent", clientId, clientName, title: file.name });
+    await notifyClientDocument({ clientId, title: file.name });
+    toast.success("File uploaded — client notified");
     fetchDocs();
   };
 
+  const openFile = async (doc: ClientDocument) => {
+    if (!doc.file_url) return;
+    const ok = await openDocumentFile(doc.file_url);
+    if (!ok) toast.error("Could not open this file — you may not have access to it");
+  };
+
+  const filtered = docs.filter((doc) => {
+    const q = search.trim().toLowerCase();
+    if (q && !`${doc.title} ${doc.file_name || ""} ${getDocType(doc.doc_type)?.label || ""}`.toLowerCase().includes(q)) return false;
+    if (typeFilter !== "all" && doc.doc_type !== typeFilter) return false;
+    if (statusFilter !== "all" && doc.status !== statusFilter) return false;
+    if (fromDate && new Date(doc.updated_at) < new Date(fromDate)) return false;
+    if (toDate && new Date(doc.updated_at) > new Date(`${toDate}T23:59:59`)) return false;
+    return true;
+  });
+
+  const filtersActive = !!search || typeFilter !== "all" || statusFilter !== "all" || !!fromDate || !!toDate;
+
   const editingDef = editing ? getDocType(editing.doc_type) : undefined;
+
 
   return (
     <div className="space-y-4">
@@ -246,6 +320,43 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         </div>
       </div>
 
+      {docs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
+          <div className="relative min-w-[180px] flex-1">
+            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search documents"
+              className="pl-8 bg-secondary border-border h-9"
+            />
+          </div>
+          <Select value={typeFilter} onValueChange={setTypeFilter}>
+            <SelectTrigger className="h-9 w-44 bg-secondary border-border text-xs"><SelectValue placeholder="All types" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              {DOC_TYPES.map((d) => <SelectItem key={d.type} value={d.type}>{d.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="h-9 w-36 bg-secondary border-border text-xs"><SelectValue placeholder="All statuses" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              {DOC_STATUSES.map((s) => <SelectItem key={s} value={s}>{s.replace("_", " ")}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)}
+            className="h-9 w-36 bg-secondary border-border text-xs" aria-label="From date" />
+          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)}
+            className="h-9 w-36 bg-secondary border-border text-xs" aria-label="To date" />
+          {filtersActive && (
+            <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setTypeFilter("all"); setStatusFilter("all"); setFromDate(""); setToDate(""); }}>
+              Clear
+            </Button>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading documents...</p>
       ) : docs.length === 0 ? (
@@ -253,9 +364,13 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
           <FileText className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
           <p className="text-sm text-muted-foreground">No documents yet. Create the agreement, welcome pack or invoice to get started.</p>
         </Card>
+      ) : filtered.length === 0 ? (
+        <Card className="p-8 text-center border-dashed">
+          <p className="text-sm text-muted-foreground">No documents match your search or filters.</p>
+        </Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {docs.map((doc) => {
+          {filtered.map((doc) => {
             const def = getDocType(doc.doc_type);
             const sig = signatures.find((s) => s.document_id === doc.id);
             return (
@@ -283,8 +398,8 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
                     </SelectContent>
                   </Select>
                   {doc.file_url ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <a href={doc.file_url} target="_blank" rel="noreferrer"><Download className="h-3 w-3 mr-1" /> Open</a>
+                    <Button variant="outline" size="sm" onClick={() => openFile(doc)}>
+                      <Download className="h-3 w-3 mr-1" /> Open
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" onClick={() => openEdit(doc)}>
@@ -413,7 +528,7 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         </DialogContent>
       </Dialog>
 
-      <BulkDocumentUpload clientId={clientId} open={bulkOpen} onOpenChange={setBulkOpen} onDone={fetchDocs} />
+      <BulkDocumentUpload clientId={clientId} clientName={clientName} open={bulkOpen} onOpenChange={setBulkOpen} onDone={fetchDocs} />
     </div>
   );
 };
