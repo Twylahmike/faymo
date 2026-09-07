@@ -70,6 +70,11 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
   const [newMode, setNewMode] = useState<"write" | "upload">("write");
   const [newFile, setNewFile] = useState<File | null>(null);
   const [creating, setCreating] = useState(false);
+  const [search, setSearch] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
 
   const fetchDocs = useCallback(async () => {
     const { data } = await supabase
