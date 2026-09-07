@@ -16,6 +16,8 @@ import { FileText, Plus, Trash2, Upload, Download, PenLine, Save, BookmarkPlus, 
 import BulkDocumentUpload from "./BulkDocumentUpload";
 import DocumentFields from "./DocumentFields";
 import { DOC_TYPES, DOC_STATUSES, getDocType, defaultContent } from "@/lib/documentTypes";
+import { uploadDocumentFile, openDocumentFile } from "@/lib/documentFiles";
+import { logDocumentEvent, notifyClientDocument } from "@/lib/documentEvents";
 import { format } from "date-fns";
 
 interface ClientDocument {
