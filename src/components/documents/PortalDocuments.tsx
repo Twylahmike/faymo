@@ -189,8 +189,15 @@ const PortalDocuments = ({
               {signed && <p className="text-xs text-emerald-500 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Signed</p>}
               {doc.submitted_at && <p className="text-xs text-emerald-500 flex items-center gap-1"><CheckCircle2 className="h-3 w-3" /> Submitted</p>}
               {doc.file_url ? (
-                <Button variant="outline" size="sm" asChild>
-                  <a href={doc.file_url} target="_blank" rel="noreferrer"><Download className="h-3 w-3 mr-1" /> Download</a>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    const ok = await openDocumentFile(doc.file_url!);
+                    if (!ok) toast.error("Could not open this file — please contact your agency");
+                  }}
+                >
+                  <Download className="h-3 w-3 mr-1" /> Download
                 </Button>
               ) : (
                 <Button variant="outline" size="sm" onClick={() => openDoc(doc)}>
