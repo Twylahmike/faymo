@@ -320,6 +320,43 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         </div>
       </div>
 
+      {docs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
+          <div className="relative min-w-[180px] flex-1">
+            <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search documents"
+              className="pl-8 bg-secondary border-border h-9"
+            />
+          </div>
+          <Select value={typeFilter} onValueChange={setTypeFilter}>
+            <SelectTrigger className="h-9 w-44 bg-secondary border-border text-xs"><SelectValue placeholder="All types" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              {DOC_TYPES.map((d) => <SelectItem key={d.type} value={d.type}>{d.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="h-9 w-36 bg-secondary border-border text-xs"><SelectValue placeholder="All statuses" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              {DOC_STATUSES.map((s) => <SelectItem key={s} value={s}>{s.replace("_", " ")}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)}
+            className="h-9 w-36 bg-secondary border-border text-xs" aria-label="From date" />
+          <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)}
+            className="h-9 w-36 bg-secondary border-border text-xs" aria-label="To date" />
+          {filtersActive && (
+            <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setTypeFilter("all"); setStatusFilter("all"); setFromDate(""); setToDate(""); }}>
+              Clear
+            </Button>
+          )}
+        </div>
+      )}
+
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading documents...</p>
       ) : docs.length === 0 ? (
@@ -327,9 +364,13 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
           <FileText className="h-8 w-8 mx-auto text-muted-foreground mb-2" />
           <p className="text-sm text-muted-foreground">No documents yet. Create the agreement, welcome pack or invoice to get started.</p>
         </Card>
+      ) : filtered.length === 0 ? (
+        <Card className="p-8 text-center border-dashed">
+          <p className="text-sm text-muted-foreground">No documents match your search or filters.</p>
+        </Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
-          {docs.map((doc) => {
+          {filtered.map((doc) => {
             const def = getDocType(doc.doc_type);
             const sig = signatures.find((s) => s.document_id === doc.id);
             return (
@@ -357,8 +398,8 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
                     </SelectContent>
                   </Select>
                   {doc.file_url ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <a href={doc.file_url} target="_blank" rel="noreferrer"><Download className="h-3 w-3 mr-1" /> Open</a>
+                    <Button variant="outline" size="sm" onClick={() => openFile(doc)}>
+                      <Download className="h-3 w-3 mr-1" /> Open
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" onClick={() => openEdit(doc)}>
