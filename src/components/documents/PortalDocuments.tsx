@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { FileText, Download, PenLine, Send, CheckCircle2, Upload } from "lucide-react";
 import DocumentFields from "./DocumentFields";
 import { getDocType } from "@/lib/documentTypes";
+import { uploadDocumentFile, openDocumentFile } from "@/lib/documentFiles";
+import { logDocumentEvent } from "@/lib/documentEvents";
 import { format } from "date-fns";
 
 interface PortalDoc {
