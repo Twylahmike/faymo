@@ -528,7 +528,7 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
         </DialogContent>
       </Dialog>
 
-      <BulkDocumentUpload clientId={clientId} open={bulkOpen} onOpenChange={setBulkOpen} onDone={fetchDocs} />
+      <BulkDocumentUpload clientId={clientId} clientName={clientName} open={bulkOpen} onOpenChange={setBulkOpen} onDone={fetchDocs} />
     </div>
   );
 };
