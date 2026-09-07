@@ -115,13 +115,15 @@ const PortalDocuments = ({
   const handleUpload = async (file: File) => {
     if (file.size > 20 * 1024 * 1024) return toast.error(`${file.name} is larger than 20MB`);
     setUploading(true);
-    const path = `clients/${clientId}/uploads/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-    const { error: upErr } = await supabase.storage.from("media").upload(path, file);
-    if (upErr) {
+    const { path, error: upErr } = await uploadDocumentFile(clientId, file, "uploads");
+    if (upErr || !path) {
       setUploading(false);
-      return toast.error(`Upload failed — ${upErr.message}`);
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: upErr, stage: "storage", by: "client" },
+      });
+      return toast.error(`Upload failed — ${upErr}`);
     }
-    const url = supabase.storage.from("media").getPublicUrl(path).data.publicUrl;
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
@@ -129,15 +131,23 @@ const PortalDocuments = ({
       title: file.name,
       content: { description: `Uploaded by ${clientName}` } as any,
       status: "sent",
-      file_url: url,
+      file_url: path,
       file_name: file.name,
       created_by: user?.id ?? null,
     } as any);
     setUploading(false);
-    if (error) return toast.error(error.message);
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: error.message, stage: "save", by: "client" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({ action: "document_uploaded", clientId, clientName, title: file.name, details: { by: "client" } });
     toast.success("Document uploaded");
     fetchDocs();
   };
+
 
   const uploadButton = (
     <Button variant="outline" asChild disabled={uploading}>
