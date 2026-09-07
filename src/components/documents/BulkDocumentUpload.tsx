@@ -354,7 +354,7 @@ const BulkDocumentUpload = ({
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={() => { reset(); onOpenChange(false); }}>Close</Button>
           {failed.length > 0 && (
-            <Button variant="outline" disabled={saving} onClick={() => runUpload(failed)}>
+            <Button variant="outline" disabled={saving} onClick={() => runUpload(failed, true)}>
               <RotateCcw className="h-4 w-4 mr-1" /> Retry failed ({failed.length})
             </Button>
           )}
