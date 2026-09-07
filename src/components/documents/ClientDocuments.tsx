@@ -232,13 +232,15 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
 
   const handleUpload = async (file: File) => {
     setUploading(true);
-    const path = `clients/${clientId}/documents/${Date.now()}-${file.name}`;
-    const { error: upErr } = await supabase.storage.from("media").upload(path, file);
-    if (upErr) {
+    const { path, error: upErr } = await uploadDocumentFile(clientId, file);
+    if (upErr || !path) {
       setUploading(false);
-      return toast.error(upErr.message);
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: upErr, stage: "storage" },
+      });
+      return toast.error(`Upload failed — ${upErr}`);
     }
-    const { data: pub } = supabase.storage.from("media").getPublicUrl(path);
     const { data: { user } } = await supabase.auth.getUser();
     const { error } = await supabase.from("documents").insert({
       client_id: clientId,
@@ -246,17 +248,45 @@ const ClientDocuments = ({ clientId, clientName }: { clientId: string; clientNam
       title: file.name,
       content: { description: "" } as any,
       status: "sent",
-      file_url: pub.publicUrl,
+      file_url: path,
       file_name: file.name,
       created_by: user?.id ?? null,
     } as any);
     setUploading(false);
-    if (error) return toast.error(error.message);
-    toast.success("File uploaded to client portal");
+    if (error) {
+      await logDocumentEvent({
+        action: "document_upload_failed", clientId, clientName, title: file.name,
+        details: { reason: error.message, stage: "save" },
+      });
+      return toast.error(error.message);
+    }
+    await logDocumentEvent({ action: "document_uploaded", clientId, clientName, title: file.name });
+    await logDocumentEvent({ action: "document_sent", clientId, clientName, title: file.name });
+    await notifyClientDocument({ clientId, title: file.name });
+    toast.success("File uploaded — client notified");
     fetchDocs();
   };
 
+  const openFile = async (doc: ClientDocument) => {
+    if (!doc.file_url) return;
+    const ok = await openDocumentFile(doc.file_url);
+    if (!ok) toast.error("Could not open this file — you may not have access to it");
+  };
+
+  const filtered = docs.filter((doc) => {
+    const q = search.trim().toLowerCase();
+    if (q && !`${doc.title} ${doc.file_name || ""} ${getDocType(doc.doc_type)?.label || ""}`.toLowerCase().includes(q)) return false;
+    if (typeFilter !== "all" && doc.doc_type !== typeFilter) return false;
+    if (statusFilter !== "all" && doc.status !== statusFilter) return false;
+    if (fromDate && new Date(doc.updated_at) < new Date(fromDate)) return false;
+    if (toDate && new Date(doc.updated_at) > new Date(`${toDate}T23:59:59`)) return false;
+    return true;
+  });
+
+  const filtersActive = !!search || typeFilter !== "all" || statusFilter !== "all" || !!fromDate || !!toDate;
+
   const editingDef = editing ? getDocType(editing.doc_type) : undefined;
+
 
   return (
     <div className="space-y-4">
